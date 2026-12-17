@@ -1,0 +1,158 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Financial Document Assistant</title>
+  <style>
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font: 16px/1.55 system-ui, sans-serif;
+      background: #f3f5f4;
+      color: #1c2a25;
+      display: flex;
+      flex-direction: column;
+      height: 100dvh;
+    }
+    header { padding: 14px 20px; background: #12382d; color: #fff; }
+    header h1 { font-size: 17px; margin: 0; }
+    header p { margin: 2px 0 0; font-size: 13px; color: #b9d3c9; }
+
+    #chat { flex: 1; overflow-y: auto; padding: 20px; }
+    .wrap { max-width: 780px; margin: auto; display: flex; flex-direction: column; gap: 14px; }
+
+    .msg { padding: 11px 15px; border-radius: 12px; white-space: pre-wrap; overflow-wrap: anywhere; max-width: 92%; }
+    .user { background: #12382d; color: #fff; align-self: flex-end; }
+    .bot { background: #fff; border: 1px solid #dde4e0; align-self: flex-start; }
+    .error { background: #fff3f0; border-color: #f1c5ba; }
+
+    .sources { margin-top: 10px; padding-top: 8px; border-top: 1px solid #e6ebe8; font-size: 13px; color: #4f625a; }
+    .sources span { display: inline-block; background: #e8f0ec; border-radius: 6px; padding: 2px 8px; margin: 4px 5px 0 0; }
+
+    .examples { display: flex; flex-wrap: wrap; gap: 8px; }
+    .examples button { background: #fff; color: #12382d; border: 1px solid #cbd8d1; font-weight: 400; font-size: 14px; text-align: left; }
+
+    form { display: flex; gap: 8px; padding: 12px 20px; background: #fff; border-top: 1px solid #dde4e0; }
+    input { flex: 1; min-width: 0; padding: 11px; border: 1px solid #cbd8d1; border-radius: 9px; font: inherit; }
+    button { padding: 9px 16px; border: 0; border-radius: 9px; background: #12382d; color: #fff; font: inherit; font-weight: 600; cursor: pointer; }
+    button:disabled { opacity: .5; }
+  </style>
+</head>
+<body>
+  <header>
+    <h1>Financial Document Assistant</h1>
+    <p>Answers from the indexed reports, with file and page citations</p>
+  </header>
+
+  <div id="chat">
+    <div class="wrap" id="messages">
+      <div class="msg bot">Ask a question about the financial reports. Naming the company and financial year gives the best results.</div>
+      <div class="examples" id="examples"></div>
+    </div>
+  </div>
+
+  <form id="form">
+    <input id="input" placeholder="Ask about revenue, liabilities, cash flow..." autocomplete="off" maxlength="2000">
+    <button id="send">Send</button>
+  </form>
+
+<script>
+  const messages = document.getElementById('messages');
+  const examples = document.getElementById('examples');
+  const input = document.getElementById('input');
+  const sendButton = document.getElementById('send');
+
+  // The conversation so far. The server stores nothing, so we send this with each question.
+  const conversation = [];
+
+  const exampleQuestions = [
+    "What was Adani Green's consolidated revenue from operations in FY18?",
+    "Compare Adani Green's consolidated net cash from operating activities in FY18 and FY17.",
+    "What company is agel_FY18.pdf about?"
+  ];
+  for (const question of exampleQuestions) {
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.textContent = question;
+    button.onclick = () => ask(question);
+    examples.appendChild(button);
+  }
+
+  // Add one chat bubble. textContent (not innerHTML) means text is never run as HTML.
+  function addMessage(type, text) {
+    const bubble = document.createElement('div');
+    bubble.className = 'msg ' + type;
+    bubble.textContent = text;
+    messages.appendChild(bubble);
+    bubble.scrollIntoView();
+    return bubble;
+  }
+
+  // Show the cited file and page numbers under an answer.
+  function addSources(bubble, sources) {
+    if (sources.length === 0) return;
+    const box = document.createElement('div');
+    box.className = 'sources';
+    box.textContent = 'Sources';
+    box.appendChild(document.createElement('br'));
+    for (const source of sources) {
+      const tag = document.createElement('span');
+      let label = source.file + ' · page ' + source.page;
+      if (source.type === 'ocr') label += ' · OCR';
+      tag.textContent = label;
+      box.appendChild(tag);
+    }
+    bubble.appendChild(box);
+  }
+
+  async function ask(question) {
+    // Ignore empty input, and don't allow a second question while one is running.
+    if (!question.trim() || sendButton.disabled) return;
+
+    examples.style.display = 'none';
+    addMessage('user', question);
+    input.value = '';
+    sendButton.disabled = true;
+    const bubble = addMessage('bot', 'Searching the documents...');
+
+    try {
+      const response = await fetch('/api/chat', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ question: question, history: conversation.slice(-6) })
+      });
+
+      let data;
+      try {
+        data = await response.json();
+      } catch (e) {
+        throw new Error('The server took too long. Please try again.');
+      }
+      if (!response.ok) {
+        throw new Error(typeof data.error === 'string' ? data.error : 'Invalid request.');
+      }
+
+      bubble.textContent = data.answer.replace(/\*\*/g, '');  // drop markdown bold markers
+      addSources(bubble, data.sources);
+      conversation.push(
+        { role: 'user', content: question },
+        { role: 'assistant', content: data.answer.slice(0, 4000) }
+      );
+    } catch (error) {
+      bubble.classList.add('error');
+      bubble.textContent = error.message;
+    }
+
+    sendButton.disabled = false;
+    input.focus();
+    bubble.scrollIntoView();
+  }
+
+  document.getElementById('form').onsubmit = (event) => {
+    event.preventDefault();   // stop the browser from reloading the page
+    ask(input.value);
+  };
+</script>
+</body>
+</html>
