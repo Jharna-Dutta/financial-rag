@@ -2,7 +2,7 @@
 
 A multi-modal RAG chatbot that answers questions about financial reports and cites the source file and page.
 
-**Live URL:** `ADD_YOUR_VERCEL_URL_HERE`
+**Live URL:** https://financial-rag-gold.vercel.app
 
 ## How it works
 
