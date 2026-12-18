@@ -49,6 +49,9 @@ def years_in(query):
 
     return sorted(years)
 
+# Words in a question that mean "look at the scanned or image documents".
+OCR_WORDS = {"scanned", "scan", "ocr", "image", "screenshot", "png", "jpg", "jpeg"}
+
 
 class Retriever:
     def __init__(self, index_dir, embed_query):
@@ -135,8 +138,15 @@ class Retriever:
         if named_files:
             narrow(lambda c: c["source_document"] in named_files)
 
-        # Company mentioned in the question.
         query_words = set(tokens(query))
+
+        # The question says it is about a scanned document or an image: look at
+        # the OCR'd pages first. Without this, a text PDF that prints the same
+        # statement can outrank the scanned copy and the OCR path is never used.
+        if query_words & OCR_WORDS:
+            narrow(lambda c: c["document_type"] == "ocr")
+
+        # Company mentioned in the question.
         named = {name for name in self.companies if (set(tokens(name)) - GENERIC_NAME_WORDS) & query_words}
         if named:
             narrow(lambda c: c["company"] in named or c["company"] == "unknown")
